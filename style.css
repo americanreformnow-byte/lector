@@ -49,3 +49,5 @@ dialog header button{color:var(--accent);font-weight:600}
 #whole{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-variant-numeric:tabular-nums}
 #whole>div:not(#bar){display:flex;justify-content:space-between;gap:12px}#whole span{font-size:14px;color:var(--soft)}
 #bar{height:6px;border-radius:3px;background:var(--line);margin:8px 0;overflow:hidden}#fill{display:block;height:100%;background:var(--accent)}
+footer{display:flex;justify-content:space-between;align-items:center;color:var(--soft);font-size:14px;margin-top:24px}
+#diary{width:100%;font:12px ui-monospace,monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px}

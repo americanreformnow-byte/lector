@@ -20,8 +20,24 @@ const store = (name, mode, fn) => new Promise((ok, no) => {
   tx.oncomplete = () => ok(r?.result);
   tx.onerror = tx.onabort = () => no(tx.error);
 });
-const prefs = Object.assign({ speed: 1, keys: "skip" }, JSON.parse(localStorage.getItem("prefs") || "{}"));
+const prefs = Object.assign({ speed: 1, keys: "skip", method: 1 }, JSON.parse(localStorage.getItem("prefs") || "{}"));
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
+
+// ---------- a short diary of what the sound did, to find out why it stops ----------
+const VERSION = 2;
+const diary = JSON.parse(localStorage.getItem("diary") || "[]");
+let noted = 0;
+function log(what) {
+  const s = navigator.audioSession;
+  diary.push([new Date().toTimeString().slice(0, 8), what, document.hidden ? "locked/hidden" : "on screen",
+    audio.paused ? "paused" : "playing", audio.currentTime.toFixed(1), s ? `${s.type}/${s.state ?? "?"}` : "no session"].join(" | "));
+  diary.splice(0, diary.length - 120);
+  try { localStorage.setItem("diary", JSON.stringify(diary)); } catch { /* full */ }
+}
+
+// The place is kept in localStorage while playing: books hold pictures and are slow to rewrite.
+const places = JSON.parse(localStorage.getItem("places") || "{}");
+const settle = b => { const p = places[b.id]; if (p && p.t >= b.played) Object.assign(b, { position: p.at, played: p.t }); return b; };
 
 // ---------- library ----------
 const pageAt = (e, t) => { let p = 0; for (const [n, s] of e.pages || []) { if (s > t + .05) break; p = n; } return p; };
@@ -38,7 +54,7 @@ function note(text) { $("note").textContent = text; $("note").hidden = !text; }
 async function showLibrary() {
   $("player").hidden = true;
   $("library").hidden = false;
-  const books = (await store("books", "readonly", s => s.getAll())).sort((a, b) => b.played - a.played);
+  const books = (await store("books", "readonly", s => s.getAll())).map(settle).sort((a, b) => b.played - a.played);
   covers.forEach(URL.revokeObjectURL);
   covers = [];
   $("books").replaceChildren(...books.map(b => {
@@ -72,6 +88,8 @@ async function removeBook(b) {
   if (book?.id === b.id) { audio.pause(); audio.removeAttribute("src"); audio.load(); book = null; }
   await store("audio", "readwrite", s => { b.editions.forEach(e => s.delete(e.id)); });
   await store("books", "readwrite", s => s.delete(b.id));
+  delete places[b.id];
+  localStorage.setItem("places", JSON.stringify(places));
   showLibrary();
 }
 
@@ -124,7 +142,7 @@ async function openBook(id) {
   note("");
   if (book?.id !== id) {
     keep();
-    book = await store("books", "readonly", s => s.get(id));
+    book = settle(await store("books", "readonly", s => s.get(id)));
     await loadEdition(book.editions.find(e => e.id === book.current) || book.editions[0], book.position);
   }
   $("library").hidden = true;
@@ -133,7 +151,9 @@ async function openBook(id) {
 }
 
 async function loadEdition(e, at) {
-  const blob = await store("audio", "readonly", s => s.get(e.id));
+  let blob = await store("audio", "readonly", s => s.get(e.id));
+  // iPhone may refuse to read stored files while locked, so hold the sound in memory where it fits
+  if (blob && blob.size < 250e6) try { blob = new Blob([await blob.arrayBuffer()], { type: blob.type }); } catch { /* use the file */ }
   if (!blob) { note("The sound for this book is missing. Please add it again."); return showLibrary(); }
   edition = e;
   book.current = e.id;
@@ -154,14 +174,34 @@ audio.addEventListener("loadedmetadata", () => {
 });
 
 let kept = 0;
-function keep() {
+function keep(whole = true) {
   if (!book || !edition) return;
   kept = Date.now();
   book.position = place();
   book.played = kept;
+  places[book.id] = { at: book.position, t: kept };
+  try { localStorage.setItem("places", JSON.stringify(places)); } catch { /* full */ }
+  if (!whole) return;
   store("books", "readwrite", s => s.put(book)).catch(() => {});
 }
-function play() { wanted = true; return audio.play().catch(() => { draw(); }); }
+let stale = false, watch = 0;
+function claim() { if (navigator.audioSession && prefs.method === 1) try { navigator.audioSession.type = "playback"; } catch { /* older iPhones */ } }
+function refresh() {                                          // give the phone a fresh sound source at the same place
+  pending = place();
+  audio.src = url;
+  stale = false;
+}
+function play() {
+  wanted = true;
+  claim();
+  if (stale && !document.hidden) refresh();                   // iOS 26 can go silent after a web app is reopened
+  const from = place();
+  clearTimeout(watch);
+  watch = setTimeout(() => {                                  // says it is playing, but nothing moves
+    if (wanted && !audio.paused && Math.abs(audio.currentTime - from) < .1) { log("stuck, trying again"); refresh(); audio.play().catch(() => {}); }
+  }, 3000);
+  return audio.play().catch(err => { log(`play refused: ${err.name}`); draw(); });
+}
 function pause() { wanted = false; audio.pause(); }
 function go(t) {
   t = Math.min(Math.max(0, t), edition.duration - .2);
@@ -182,35 +222,46 @@ function tick() {
     const wentOn = i === chapter + 1 && place() - chapters()[i].start < 2;
     chapter = i;
     announce();
+    position();
     if (sleep.mode === "chapter" && wentOn && !audio.paused) { pause(); setSleep({ mode: "off" }); }
   }
   if (sleep.until && Date.now() >= sleep.until) { pause(); setSleep({ mode: "off" }); }
-  if (Date.now() - kept > 5000) keep();
+  if (Date.now() - kept > 5000) keep(false);
+  if (document.hidden && Date.now() - noted > 5000) { noted = Date.now(); log("still going"); }
   drawPlace();
 }
 audio.addEventListener("timeupdate", tick);
 audio.addEventListener("seeked", tick);
 audio.addEventListener("play", draw);
-audio.addEventListener("pause", () => { keep(); draw(); });
+audio.addEventListener("playing", () => { bindKeys(); announce(); position(); });
+for (const k of ["playing", "pause", "ended", "error", "stalled", "waiting", "emptied"]) audio.addEventListener(k, () => log(k));
+audio.addEventListener("ratechange", position);
+audio.addEventListener("seeked", position);
+audio.addEventListener("pause", () => { keep(); draw(); position(); });
 audio.addEventListener("ended", () => { wanted = false; sleep = { mode: "off" }; keep(); draw(); });
 audio.addEventListener("error", () => {
   if (audio.getAttribute("src")) { note("This book could not be played. Try removing it and adding it again."); showLibrary(); }
 });
 addEventListener("pagehide", keep);
-document.addEventListener("visibilitychange", () => { if (document.hidden) keep(); else if (edition) draw(); });
+document.addEventListener("visibilitychange", () => {
+  if (edition) log(document.hidden ? "LOCKED or left" : "BACK on screen");
+  if (document.hidden) keep();
+  else if (edition) { if (audio.paused) stale = true; draw(); }
+});
 
 // ---------- lock screen, headphones and car ----------
 if (navigator.audioSession) {
-  navigator.audioSession.type = "playback";
+  claim();
   let cut = 0;                                                // a call or Siri took over while playing
   navigator.audioSession.addEventListener?.("statechange", () => {
+    log("session changed");
     if (navigator.audioSession.state === "interrupted" && wanted) cut = Date.now();
     else if (navigator.audioSession.state === "active" && cut && wanted && audio.paused) { cut = 0; play(); }
   });
 }
 let artwork = [];
 function announce() {
-  if (!("mediaSession" in navigator) || !book) return;
+  if (!("mediaSession" in navigator) || !book || prefs.method === 2) return;
   if (announce.book !== book.id) {
     announce.book = book.id;
     artwork = [{ src: new URL("icon-512.png", location).href, sizes: "512x512", type: "image/png" }];
@@ -224,7 +275,7 @@ function announce() {
     title: chapters()[chapter].title, artist: book.author || book.title, album: book.title, artwork });
 }
 function bindKeys() {
-  if (!("mediaSession" in navigator)) return;
+  if (!("mediaSession" in navigator) || prefs.method === 2) return;
   const on = (k, f) => { try { navigator.mediaSession.setActionHandler(k, f); } catch { /* not on this phone */ } };
   on("play", play);
   on("pause", pause);
@@ -249,14 +300,16 @@ function draw() {
   drawPlace();
 }
 let dragging = false;
+function position() {                                         // told only on changes: the lock screen counts by itself
+  if (!edition || !("mediaSession" in navigator) || prefs.method === 2) return;
+  const start = chapters()[chapter].start, len = Math.max(.1, endOf(chapter) - start);
+  navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
+  try { navigator.mediaSession.setPositionState({ duration: len, position: Math.min(len, Math.max(0, place() - start)), playbackRate: prefs.speed }); } catch { /* older iPhones */ }
+}
 function drawPlace() {
   if (!edition) return;
   const c = chapters()[chapter], len = Math.max(.1, endOf(chapter) - c.start), at = Math.min(len, Math.max(0, place() - c.start));
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
-    try { navigator.mediaSession.setPositionState({ duration: len, position: at, playbackRate: prefs.speed }); } catch { /* older iPhones */ }
-  }
-  if ($("player").hidden) return;
+  if ($("player").hidden || document.hidden) return;
   $("chapter").textContent = c.title;
   if (!dragging) $("seek").value = at / len * 1000;
   const shown = dragging ? $("seek").value / 1000 * len : at;
@@ -334,6 +387,22 @@ $("seek").onchange = () => {
 for (const b of document.querySelectorAll("[data-sheet]")) b.onclick = sheets[b.dataset.sheet];
 $("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").close(); };
 
+// Method 1 asks the phone for a playback session. Method 2 is a bare sound with nothing asked for.
+$("method").textContent = `Sound method ${prefs.method}`;
+$("method").onclick = () => { prefs.method = prefs.method === 1 ? 2 : 1; savePrefs(); log(`changed to method ${prefs.method}`); keep(); location.reload(); };
+$("version").textContent = `Version ${VERSION}`;
+$("report").onclick = async () => {
+  const phone = (navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+|CriOS\/[\d.]+/g) || []).join(" ");
+  const text = [`Lector ${VERSION}, sound method ${prefs.method}, ${standalone ? "from the icon" : "in a browser"}, ${phone}`, ...diary].join("\n");
+  $("diary").value = text;
+  $("diary").hidden = false;
+  try { await navigator.clipboard.writeText(text); note("Sound report copied. Paste it into your Claude chat."); } catch { note("Select the report below and copy it."); }
+};
+
 bindKeys();
 showLibrary();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js");
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && audio.paused && !edition) location.reload(); });
+}
