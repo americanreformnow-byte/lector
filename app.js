@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1 }, JSON.parse(lo
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 2;
+const VERSION = 3;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -41,7 +41,7 @@ const settle = b => { const p = places[b.id]; if (p && p.t >= b.played) Object.a
 
 // ---------- library ----------
 const pageAt = (e, t) => { let p = 0; for (const [n, s] of e.pages || []) { if (s > t + .05) break; p = n; } return p; };
-let url = null, book = null, edition = null, chapter = 0, sleep = { mode: "off" }, wanted = false, covers = [];
+let url = null, book = null, edition = null, chapter = 0, sleep = { mode: "off" }, wanted = false;
 
 const clock = s => {
   s = Math.max(0, Math.round(s || 0));
@@ -51,17 +51,36 @@ const clock = s => {
 const span = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 function note(text) { $("note").textContent = text; $("note").hidden = !text; }
 
+// Pictures are kept as text, because iPhone can fail to show pictures stored as files.
+const asText = blob => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => no(r.error);
+  r.readAsDataURL(blob);
+});
+async function mendCover(b) {
+  if (!b.cover || typeof b.cover === "string") return;
+  let text = null;
+  try { text = await asText(b.cover); } catch { /* lost: take it from the audiobook again */ }
+  for (const e of text && b.cover.size ? [] : b.editions) try {
+    const file = await store("audio", "readonly", s => s.get(e.id));
+    const { cover } = await readBook(new File([file], "book.m4b"));
+    if (cover) { text = await asText(cover); break; }
+  } catch { /* try the next voice */ }
+  b.cover = text;
+  if (text) await store("books", "readwrite", s => s.put(b)).catch(() => {});
+}
+
 async function showLibrary() {
   $("player").hidden = true;
   $("library").hidden = false;
   const books = (await store("books", "readonly", s => s.getAll())).map(settle).sort((a, b) => b.played - a.played);
-  covers.forEach(URL.revokeObjectURL);
-  covers = [];
+  for (const b of books) await mendCover(b);
   $("books").replaceChildren(...books.map(b => {
     const li = document.createElement("li"), open = document.createElement("button"), del = document.createElement("button");
     open.className = "open";
     const pic = document.createElement(b.cover ? "img" : "div");
-    if (b.cover) { covers.push(pic.src = URL.createObjectURL(b.cover)); pic.alt = ""; } else pic.className = "blank";
+    if (b.cover) { pic.src = b.cover; pic.alt = ""; } else pic.className = "blank";
     const words = document.createElement("span"), t = document.createElement("span"), s = document.createElement("small");
     t.className = "t"; t.textContent = b.title;
     const e = b.editions.find(x => x.id === b.current) || b.editions[0], left = e.duration - b.position;
@@ -109,7 +128,7 @@ async function addFiles(files) {
       await store("audio", "readwrite", s => s.put(new Blob([file], { type: /mp3$/i.test(file.name) ? "audio/mpeg" : "audio/mp4" }), e.id));
       const b = await store("books", "readonly", s => s.get(id)) ||
         { id, title: info.title, author: info.author, editions: [], position: 0, played: 0, current: e.id };
-      b.cover = info.cover || b.cover;
+      b.cover = info.cover ? await asText(info.cover) : b.cover;
       b.editions = [...b.editions.filter(x => x.id !== e.id), e];
       b.position = Math.min(b.position, (b.editions.find(x => x.id === b.current) || e).duration);
       b.played = Date.now();
@@ -143,6 +162,7 @@ async function openBook(id) {
   if (book?.id !== id) {
     keep();
     book = settle(await store("books", "readonly", s => s.get(id)));
+    await mendCover(book);
     await loadEdition(book.editions.find(e => e.id === book.current) || book.editions[0], book.position);
   }
   $("library").hidden = true;
@@ -162,9 +182,8 @@ async function loadEdition(e, at) {
   pending = at >= e.duration - 2 ? 0 : at;                    // a finished book starts over
   audio.src = url;
   chapter = chapterAt(pending);
-  if ($("cover").src) URL.revokeObjectURL($("cover").src);
   $("art").style.visibility = book.cover ? "" : "hidden";
-  if (book.cover) $("cover").src = URL.createObjectURL(book.cover);
+  if (book.cover) $("cover").src = book.cover;
   announce();
 }
 audio.addEventListener("loadedmetadata", () => {
@@ -265,11 +284,7 @@ function announce() {
   if (announce.book !== book.id) {
     announce.book = book.id;
     artwork = [{ src: new URL("icon-512.png", location).href, sizes: "512x512", type: "image/png" }];
-    if (book.cover) {                                         // the lock screen wants a plain address
-      const id = book.id, r = new FileReader();
-      r.onload = () => { if (book?.id === id) { artwork = [{ src: r.result, sizes: "583x900", type: book.cover.type }]; announce(); } };
-      r.readAsDataURL(book.cover);
-    }
+    if (book.cover) artwork = [{ src: book.cover, sizes: "583x900", type: book.cover.slice(5, book.cover.indexOf(";")) }];
   }
   navigator.mediaSession.metadata = new MediaMetadata({
     title: chapters()[chapter].title, artist: book.author || book.title, album: book.title, artwork });

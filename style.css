@@ -16,7 +16,7 @@ main{padding:calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset
 #books{list-style:none;margin:0;padding:0}
 #books li{display:flex;align-items:center;border-bottom:1px solid var(--line)}
 #books .open{flex:1;min-width:0;display:flex;gap:14px;align-items:center;text-align:left;padding:12px 0;border-radius:0}
-#books img,.blank{width:56px;height:80px;object-fit:cover;border-radius:4px;background:var(--line);flex:none}
+#books img,.blank{width:72px;height:108px;object-fit:cover;object-position:top;border-radius:5px;background:var(--line);box-shadow:0 0 0 1px #0002,0 2px 8px #0003;flex:none}
 #books .t{display:block;font-size:19px;line-height:1.25}
 #books small{display:block;color:var(--soft);font-size:15px;margin-top:4px}
 #books .del{color:var(--soft);font-size:15px;padding:0 0 0 12px}
