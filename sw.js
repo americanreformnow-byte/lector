@@ -1,5 +1,5 @@
 // Keeps the player itself on the phone, so it opens without a signal. Books are stored separately.
-const NAME = "lector-3";
+const NAME = "lector-4";
 const FILES = ["./", "index.html", "style.css", "app.js", "m4b.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(NAME)
   .then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));

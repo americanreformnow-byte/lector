@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1 }, JSON.parse(lo
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 3;
+const VERSION = 4;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
