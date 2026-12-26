@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A player for audiobooks made from your own PDFs.">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lector">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1d1614">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="library">
+  <header><h1>Lector</h1><button id="add" class="primary">Add books</button></header>
+  <section id="install" hidden>
+    <h2>Put Lector on your Home Screen first</h2>
+    <ol>
+      <li>Tap the Share button in Safari.</li>
+      <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+      <li>Open Lector from its new icon and add your books there.</li>
+    </ol>
+    <p>Books added here in Safari do not carry over to the icon.</p>
+    <button id="anyway">Use it in Safari anyway</button>
+  </section>
+  <p id="note" role="status" hidden></p>
+  <ul id="books"></ul>
+  <section id="empty" hidden>
+    <h2>No books yet</h2>
+    <p>Tap <b>Add books</b>, then find your audiobooks in Files: iCloud Drive, Desktop, PDF Reader - Claude, 2 Audiobooks.</p>
+    <p>Each book is copied onto this phone, so it plays without a signal.</p>
+  </section>
+  <input id="file" type="file" multiple hidden>
+</main>
+
+<main id="player" hidden>
+  <nav><button id="back">Library</button><button id="openChapters">Chapters</button></nav>
+  <div id="art"><img id="cover" alt=""></div>
+  <div id="titles"><p id="book"></p><h2 id="chapter"></h2></div>
+  <div id="scrub">
+    <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Place in chapter">
+    <div><span id="now">0:00</span><span id="left">0:00</span></div>
+  </div>
+  <div id="whole" role="group" aria-label="Progress through the book">
+    <div><b id="page"></b><b id="percent"></b></div>
+    <div id="bar"><i id="fill"></i></div>
+    <div><span id="heard"></span><span id="rest"></span></div>
+  </div>
+  <div id="controls">
+    <button id="prev" aria-label="Previous chapter"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z"/></svg></button>
+    <button id="rew" aria-label="Back 15 seconds"><svg viewBox="0 0 24 24"><path class="line" d="M4.5 9A8.5 8.5 0 1 1 3.6 13M4 4v5h5"/><text x="12.3" y="15.6">15</text></svg></button>
+    <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playIcon" d="M8 5v14l11-7z"/></svg></button>
+    <button id="fwd" aria-label="Forward 30 seconds"><svg viewBox="0 0 24 24"><path class="line" d="M19.5 9A8.5 8.5 0 1 0 20.4 13M20 4v5h-5"/><text x="11.7" y="15.6">30</text></svg></button>
+    <button id="next" aria-label="Next chapter"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></button>
+  </div>
+  <div id="tools">
+    <button data-sheet="speed"><span>Speed</span><b id="speedNow">1×</b></button>
+    <button data-sheet="voice"><span>Voice</span><b id="voiceNow">One</b></button>
+    <button data-sheet="sleep"><span>Sleep</span><b id="sleepNow">Off</b></button>
+    <button data-sheet="keys"><span>Car buttons</span><b id="keysNow">Skip</b></button>
+  </div>
+</main>
+
+<dialog id="sheet"><form method="dialog"><header><h2 id="sheetTitle"></h2><button>Done</button></header></form>
+  <p id="sheetNote"></p><div id="options"></div></dialog>
+<audio id="audio" preload="auto"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>
