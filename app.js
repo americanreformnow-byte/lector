@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1, notes: "read" }
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 8;
+const VERSION = 9;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -249,17 +249,19 @@ function keep(whole = true) {
   if (!whole) return;
   store("books", "readwrite", s => s.put(book)).catch(() => {});
 }
-let stale = false, watch = 0;
-function claim() { if (navigator.audioSession && prefs.method === 1) try { navigator.audioSession.type = "playback"; } catch { /* older iPhones */ } }
+let watch = 0, hid = 0;
+// The phone can quietly drop this back to a sound that stops with the screen. Changing it away and back asks for it anew.
+function claim() {
+  if (navigator.audioSession && prefs.method === 1) try { navigator.audioSession.type = "auto"; navigator.audioSession.type = "playback"; } catch { /* older iPhones */ }
+}
 function refresh() {                                          // give the phone a fresh sound source at the same place
   pending = place();
   audio.src = url;
-  stale = false;
 }
 function play() {
   wanted = true;
   claim();
-  if (stale && !document.hidden) refresh();                   // iOS 26 can go silent after a web app is reopened
+  if (!document.hidden && audio.paused) refresh();            // a reopened web app can play in silence unless the source is new
   const from = place();
   clearTimeout(watch);
   watch = setTimeout(() => {                                  // says it is playing, but nothing moves
@@ -308,7 +310,11 @@ audio.addEventListener("playing", () => { bindKeys(); announce(); position(); })
 for (const k of ["playing", "pause", "ended", "error", "stalled", "waiting", "emptied"]) audio.addEventListener(k, () => log(k));
 audio.addEventListener("ratechange", position);
 audio.addEventListener("seeked", position);
-audio.addEventListener("pause", () => { keep(); draw(); position(); });
+audio.addEventListener("pause", () => {
+  keep(); draw(); position();
+  // Paused by the screen locking, not by a button. Later pauses are left alone: they can be headphones coming out.
+  if (wanted && prefs.method === 1 && document.hidden && Date.now() - hid < 2000 && !audio.ended) { hid = 0; log("locking paused it, playing on"); claim(); audio.play().catch(err => log(`refused: ${err.name}`)); }
+});
 audio.addEventListener("ended", () => { wanted = false; sleep = { mode: "off" }; keep(); draw(); });
 audio.addEventListener("error", () => {
   if (audio.getAttribute("src")) { note("This book could not be played. Try removing it and adding it again."); showLibrary(); }
@@ -316,8 +322,8 @@ audio.addEventListener("error", () => {
 addEventListener("pagehide", keep);
 document.addEventListener("visibilitychange", () => {
   if (edition) log(document.hidden ? "LOCKED or left" : "BACK on screen");
-  if (document.hidden) keep();
-  else if (edition) { if (audio.paused) stale = true; draw(); }
+  if (document.hidden) { hid = Date.now(); keep(); }
+  else if (edition) draw();
 });
 
 // ---------- lock screen, headphones and car ----------
@@ -517,8 +523,4 @@ $("report").onclick = async () => {
 
 bindKeys();
 showLibrary();
-if ("serviceWorker" in navigator) {
-  const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("sw.js");
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && audio.paused && !edition) location.reload(); });
-}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");   // a new version shows the next time Lector is opened
