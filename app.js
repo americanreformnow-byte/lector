@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1, notes: "read" }
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 6;
+const VERSION = 7;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -38,6 +38,10 @@ function log(what) {
 // The place is kept in localStorage while playing: books hold pictures and are slow to rewrite.
 const places = JSON.parse(localStorage.getItem("places") || "{}");
 const settle = b => { const p = places[b.id]; if (p && p.t >= b.played) Object.assign(b, { position: p.at, played: p.t }); return b; };
+
+// Recordings carry the voice's number, so a name can change here without touching any book. The converter has the same list.
+const NAMES = { One: "Thomas", Three: "Francis", Four: "Augustine", Five: "Benedict", Six: "Ambrose" };
+const nameOf = e => NAMES[e.voice || "One"] || e.voice;
 
 // ---------- library ----------
 const pageAt = (e, t) => { let p = 0; for (const [n, s] of e.pages || []) { if (s > t + .05) break; p = n; } return p; };
@@ -353,7 +357,7 @@ function draw() {
   $("playIcon").setAttribute("d", audio.paused ? "M8 5v14l11-7z" : "M7 5h3v14H7zM14 5h3v14h-3z");
   $("play").setAttribute("aria-label", audio.paused ? "Play" : "Pause");
   $("speedNow").textContent = `${prefs.speed}×`;
-  $("voiceNow").textContent = edition.voice || "One";
+  $("voiceNow").textContent = nameOf(edition);
   $("keysNow").textContent = names[prefs.keys];
   $("notesNow").textContent = !edition.notes?.length ? "None" : prefs.notes === "skip" ? "Skip" : "Read";
   $("marksNow").textContent = marksOf().length || "None";
@@ -447,7 +451,7 @@ const sheets = {
       pick: () => { prefs.speed = v; savePrefs(); audio.playbackRate = audio.defaultPlaybackRate = v; } }))),
   voice: () => sheet("Voice", book.editions.length > 1 ? "Your place is kept when you switch."
     : "This book has one voice on this phone. To add another, make it on the Mac with Change Voice or Speed, then add that file too.",
-    book.editions.map(e => ({ name: `Voice ${e.voice || "One"}`, on: e === edition, pick: () => switchVoice(e) }))),
+    book.editions.map(e => ({ name: nameOf(e), on: e === edition, pick: () => switchVoice(e) }))),
   sleep: () => sheet("Sleep timer", "Pauses the book and keeps your place.", [
     { name: "Off", on: sleep.mode === "off", pick: () => setSleep({ mode: "off" }) },
     { name: "End of this chapter", on: sleep.mode === "chapter", pick: () => setSleep({ mode: "chapter" }) },
