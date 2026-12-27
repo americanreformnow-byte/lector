@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1, notes: "read" }
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 7;
+const VERSION = 8;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -75,6 +75,9 @@ async function mendCover(b) {
   if (text) await store("books", "readwrite", s => s.put(b)).catch(() => {});
 }
 
+let editing = false;                                          // Remove is only offered after Edit library
+$("edit").onclick = () => { editing = !editing; showLibrary(); };
+
 async function showLibrary() {
   $("player").hidden = true;
   $("library").hidden = false;
@@ -93,21 +96,22 @@ async function showLibrary() {
     words.append(t, s); open.append(pic, words);
     open.onclick = () => openBook(b.id);
     del.className = "del"; del.textContent = "Remove"; del.setAttribute("aria-label", `Remove ${b.title}`);
-    del.onclick = () => {                                     // two taps, so a stray one is harmless
-      if (del.dataset.sure) return removeBook(b);
-      del.dataset.sure = 1; del.textContent = "Tap again";
-      setTimeout(() => { delete del.dataset.sure; del.textContent = "Remove"; }, 3000);
-    };
-    li.append(open, del);
+    del.onclick = () => sheet(`Remove ${b.title}?`, "This deletes the audiobook and your place in it from this phone. Bookmarks are kept in case you add it again.", [
+      { name: "Remove this book", pick: () => removeBook(b) }], "Cancel");
+    li.append(open);
+    if (editing) li.append(del);
     return li;
   }));
   const gate = ios && !standalone && !sessionStorage.anyway;
   $("install").hidden = !gate;
   $("add").hidden = gate;
   $("empty").hidden = gate || books.length > 0;
+  $("edit").hidden = !books.length;
+  $("edit").textContent = editing ? "Done editing" : "Edit library";
 }
 
 async function removeBook(b) {
+  editing = false;
   if (book?.id === b.id) { audio.pause(); audio.removeAttribute("src"); audio.load(); book = null; }
   await store("audio", "readwrite", s => { b.editions.forEach(e => s.delete(e.id)); });
   await store("books", "readwrite", s => s.delete(b.id));
@@ -199,6 +203,7 @@ function skipNotes() {
 let pending = null;                                           // where to start once the sound is ready
 
 async function openBook(id) {
+  editing = false;
   note("");
   if (book?.id !== id) {
     keep();
@@ -426,7 +431,8 @@ function showMarks() {
 }
 
 // ---------- sheets ----------
-function sheet(title, text, options) {
+function sheet(title, text, options, close = "Done") {
+  $("sheetClose").textContent = close;
   $("sheetTitle").textContent = title;
   $("sheetNote").textContent = text;
   $("options").replaceChildren(...options.map(o => {

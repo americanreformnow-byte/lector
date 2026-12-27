@@ -31,6 +31,7 @@
   </section>
   <p id="note" role="status" hidden></p>
   <ul id="books"></ul>
+  <button id="edit" hidden></button>
   <section id="empty" hidden>
     <h2>No books yet</h2>
     <p>Tap <b>Add books</b>, then find your audiobooks in Files: iCloud Drive, Desktop, PDF Reader - Claude, Audiobooks.</p>
@@ -71,7 +72,7 @@
   </div>
 </main>
 
-<dialog id="sheet"><form method="dialog"><header><h2 id="sheetTitle"></h2><button>Done</button></header></form>
+<dialog id="sheet"><form method="dialog"><header><h2 id="sheetTitle"></h2><button id="sheetClose">Done</button></header></form>
   <p id="sheetNote"></p><div id="options"></div></dialog>
 <audio id="audio" preload="auto"></audio>
 <script type="module" src="app.js"></script>
