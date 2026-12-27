@@ -24,7 +24,7 @@ const prefs = Object.assign({ speed: 1, keys: "skip", method: 1 }, JSON.parse(lo
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 4;
+const VERSION = 5;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -112,8 +112,34 @@ async function removeBook(b) {
   showLibrary();
 }
 
+// The same spot in another recording of the book: the chapter, and how far into it
+function sameSpot(from, to, at) {
+  let i = 0;
+  while (i + 1 < from.chapters.length && from.chapters[i + 1].start <= at + .05) i++;
+  if (from.chapters.length !== to.chapters.length) return at / from.duration * to.duration;
+  const a = from.chapters[i].start, b = from.chapters[i + 1]?.start ?? from.duration;
+  const c = to.chapters[i].start, d = to.chapters[i + 1]?.start ?? to.duration;
+  return c + Math.min(1, (at - a) / (b - a)) * (d - c);
+}
+
+// New recordings take the place of the old ones. To have several voices of a book, add their files together.
+async function replaceOld(id, fresh, before) {
+  const b = await store("books", "readonly", s => s.get(id)), old = b.editions.filter(e => !fresh.has(e.id));
+  b.editions = b.editions.filter(e => fresh.has(e.id));
+  const from = before.editions.find(e => e.id === before.current) || before.editions[0];
+  const to = b.editions.find(e => e.id === before.current) || b.editions[0];
+  b.current = to.id;
+  b.position = sameSpot(from, to, before.position);
+  b.played = Date.now();
+  await store("books", "readwrite", s => s.put(b));           // only now is the old sound let go
+  await store("audio", "readwrite", s => { old.forEach(e => s.delete(e.id)); });
+  delete places[id];
+  localStorage.setItem("places", JSON.stringify(places));
+}
+
 async function addFiles(files) {
   let added = 0;
+  const known = new Map(), fresh = new Map();                 // books as they were, and what was added to each
   const failed = [];
   navigator.storage?.persist?.();
   for (const file of files) {
@@ -125,21 +151,24 @@ async function addFiles(files) {
       if (!info.chapters.length) info.chapters = [{ start: 0, title: info.title }];
       const id = `${info.title}|${info.author}`;
       const e = { id: `${id}|${info.voice}`, voice: info.voice, chapters: info.chapters, duration: info.duration, pages: info.pages, pageCount: info.pageCount };
+      if (book?.id === id) { keep(); audio.pause(); audio.removeAttribute("src"); audio.load(); book = edition = null; }
+      const had = await store("books", "readonly", s => s.get(id));
+      if (had && !known.has(id) && !fresh.has(id)) known.set(id, structuredClone(settle(had)));
       await store("audio", "readwrite", s => s.put(new Blob([file], { type: /mp3$/i.test(file.name) ? "audio/mpeg" : "audio/mp4" }), e.id));
-      const b = await store("books", "readonly", s => s.get(id)) ||
-        { id, title: info.title, author: info.author, editions: [], position: 0, played: 0, current: e.id };
+      const b = had || { id, title: info.title, author: info.author, editions: [], position: 0, played: 0, current: e.id };
       b.cover = info.cover ? await asText(info.cover) : b.cover;
       b.editions = [...b.editions.filter(x => x.id !== e.id), e];
-      b.position = Math.min(b.position, (b.editions.find(x => x.id === b.current) || e).duration);
-      b.played = Date.now();
       await store("books", "readwrite", s => s.put(b));
+      fresh.set(id, (fresh.get(id) || new Set()).add(e.id));
       added++;
     } catch (err) {
       failed.push(err?.name === "QuotaExceededError" ? `There is not enough free space on this phone for ${file.name}.`
         : `${file.name} ${err?.message || "could not be read"}.`);
     }
   }
-  note(failed.join(" ") || (added === 1 ? "Book added. It will play without a signal." : `${added} books added. They will play without a signal.`));
+  for (const [id, before] of known) if (fresh.has(id)) await replaceOld(id, fresh.get(id), before);
+  const renewed = [...known.keys()].filter(id => fresh.has(id)).length;
+  note(failed.join(" ") || (renewed && renewed === fresh.size ? "The new recording has replaced the old one. Your place was kept." : added === 1 ? "Book added. It will play without a signal." : `${added} books added. They will play without a signal.`));
   showLibrary();
 }
 const measure = file => new Promise((ok, no) => {
@@ -373,10 +402,8 @@ const sheets = {
 };
 async function switchVoice(e) {
   if (e === edition) return;
-  const was = !audio.paused, i = chapter, part = (place() - chapters()[i].start) / (endOf(i) - chapters()[i].start);
-  const same = e.chapters.length === chapters().length, whole = place() / edition.duration;
-  const end = e.chapters[i + 1]?.start ?? e.duration;
-  await loadEdition(e, same ? e.chapters[i].start + part * (end - e.chapters[i].start) : whole * e.duration);
+  const was = !audio.paused;
+  await loadEdition(e, sameSpot(edition, e, place()));
   if (was) play();
   draw();
 }
