@@ -42,12 +42,12 @@
 </main>
 
 <main id="player" hidden>
-  <nav><button id="back">Library</button><button id="openChapters">Chapters</button></nav>
+  <nav><button id="back">Library</button><button id="mark" aria-label="Add a bookmark here"><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></button><button id="openChapters">Chapters</button></nav>
   <div id="art"><img id="cover" alt=""></div>
   <div id="titles"><p id="book"></p><h2 id="chapter"></h2></div>
   <div id="scrub">
     <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Place in chapter">
-    <div><span id="now">0:00</span><span id="left">0:00</span></div>
+    <div><span id="now">0:00</span><button id="skipNotes" class="primary" hidden>Skip notes</button><span id="left">0:00</span></div>
   </div>
   <div id="whole" role="group" aria-label="Progress through the book">
     <div><b id="page"></b><b id="percent"></b></div>
@@ -65,6 +65,8 @@
     <button data-sheet="speed"><span>Speed</span><b id="speedNow">1×</b></button>
     <button data-sheet="voice"><span>Voice</span><b id="voiceNow">One</b></button>
     <button data-sheet="sleep"><span>Sleep</span><b id="sleepNow">Off</b></button>
+    <button data-sheet="notes"><span>Footnotes</span><b id="notesNow">Read</b></button>
+    <button data-sheet="marks"><span>Bookmarks</span><b id="marksNow">None</b></button>
     <button data-sheet="keys"><span>Car buttons</span><b id="keysNow">Skip</b></button>
   </div>
 </main>

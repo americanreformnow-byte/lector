@@ -29,7 +29,7 @@ async function moovOf(file) {
 }
 
 export async function readBook(file) {
-  const book = { title: file.name.replace(/\.[^.]+$/, ""), author: "", voice: "", cover: null, chapters: [], duration: 0, pages: [], pageCount: 0 };
+  const book = { title: file.name.replace(/\.[^.]+$/, ""), author: "", voice: "", cover: null, chapters: [], duration: 0, pages: [], pageCount: 0, notes: [] };
   const buf = await moovOf(file);
   if (!buf) return book;
   const v = new DataView(buf), moov = { start: 8, end: buf.byteLength };
@@ -57,11 +57,13 @@ export async function readBook(file) {
     if (item.type === "\xa9nam") book.title = dec.decode(bytes) || book.title;
     if (item.type === "\xa9ART") book.author = dec.decode(bytes);
     if (item.type === "\xa9cmt") book.voice = (dec.decode(bytes).match(/^Voice (\w+)/) || [])[1] || "";
-    if (item.type === "ldes") {                               // "pages 116: 3@0.0 4@31.2 ..."
+    if (item.type === "ldes") {                               // "pages 116: 3@0.0 4@31.2 ... notes: 577.5 ..."
       const m = dec.decode(bytes).match(/^pages (\d+): (.*)/s);
       if (m) {
         book.pageCount = +m[1];
-        book.pages = m[2].trim().split(/\s+/).map(x => x.split("@").map(Number)).filter(x => x.length === 2 && x.every(isFinite));
+        const [pages, notes = ""] = m[2].split("notes:");
+        book.notes = notes.trim().split(/\s+/).filter(Boolean).map(Number).filter(isFinite);
+        book.pages = pages.trim().split(/\s+/).map(x => x.split("@").map(Number)).filter(x => x.length === 2 && x.every(isFinite));
       }
     }
     if (item.type === "covr") book.cover = new Blob([bytes.slice()], { type: v.getUint32(data.start) === 14 ? "image/png" : "image/jpeg" });

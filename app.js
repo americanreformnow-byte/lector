@@ -20,11 +20,11 @@ const store = (name, mode, fn) => new Promise((ok, no) => {
   tx.oncomplete = () => ok(r?.result);
   tx.onerror = tx.onabort = () => no(tx.error);
 });
-const prefs = Object.assign({ speed: 1, keys: "skip", method: 1 }, JSON.parse(localStorage.getItem("prefs") || "{}"));
+const prefs = Object.assign({ speed: 1, keys: "skip", method: 1, notes: "read" }, JSON.parse(localStorage.getItem("prefs") || "{}"));
 const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
 
 // ---------- a short diary of what the sound did, to find out why it stops ----------
-const VERSION = 5;
+const VERSION = 6;
 const diary = JSON.parse(localStorage.getItem("diary") || "[]");
 let noted = 0;
 function log(what) {
@@ -150,7 +150,7 @@ async function addFiles(files) {
       if (!info.duration) info.duration = await measure(file);
       if (!info.chapters.length) info.chapters = [{ start: 0, title: info.title }];
       const id = `${info.title}|${info.author}`;
-      const e = { id: `${id}|${info.voice}`, voice: info.voice, chapters: info.chapters, duration: info.duration, pages: info.pages, pageCount: info.pageCount };
+      const e = { id: `${id}|${info.voice}`, voice: info.voice, chapters: info.chapters, duration: info.duration, pages: info.pages, pageCount: info.pageCount, notes: info.notes };
       if (book?.id === id) { keep(); audio.pause(); audio.removeAttribute("src"); audio.load(); book = edition = null; }
       const had = await store("books", "readonly", s => s.get(id));
       if (had && !known.has(id) && !fresh.has(id)) known.set(id, structuredClone(settle(had)));
@@ -184,6 +184,14 @@ const chapters = () => edition.chapters;
 const endOf = i => chapters()[i + 1]?.start ?? edition.duration;
 const chapterAt = t => { let i = 0; while (i + 1 < chapters().length && chapters()[i + 1].start <= t + .05) i++; return i; };
 const place = () => pending ?? audio.currentTime;
+const notesOf = i => (edition.notes || []).find(s => s >= chapters()[i].start && s < endOf(i));   // where its footnotes begin
+const inNotes = () => { const s = edition && notesOf(chapterAt(place())); return s !== undefined && place() >= s - .05; };
+function skipNotes() {
+  if (!inNotes()) return;
+  const i = chapterAt(place());
+  if (sleep.mode === "chapter") { go(endOf(i) - .3); pause(); setSleep({ mode: "off" }); return; }
+  go(i + 1 < chapters().length ? chapters()[i + 1].start : edition.duration);
+}
 let pending = null;                                           // where to start once the sound is ready
 
 async function openBook(id) {
@@ -251,7 +259,9 @@ function play() {
   return audio.play().catch(err => { log(`play refused: ${err.name}`); draw(); });
 }
 function pause() { wanted = false; audio.pause(); }
+let jumped = false, among = false;                            // moved by hand; was among the footnotes at the last tick
 function go(t) {
+  jumped = true;
   t = Math.min(Math.max(0, t), edition.duration - .2);
   if (audio.readyState) audio.currentTime = t; else pending = t;
   tick();
@@ -266,13 +276,17 @@ function step(d) {                                            // "previous" firs
 function tick() {
   if (!edition) return;
   const i = chapterAt(place());
-  if (i !== chapter) {
-    const wentOn = i === chapter + 1 && place() - chapters()[i].start < 2;
+  const notes = inNotes(), wentIn = notes && !among && !jumped && !audio.paused;
+  if (i !== chapter || notes !== among) {
+    const wentOn = i === chapter + 1 && !jumped;
+    among = notes;
     chapter = i;
     announce();
     position();
     if (sleep.mode === "chapter" && wentOn && !audio.paused) { pause(); setSleep({ mode: "off" }); }
   }
+  jumped = false;
+  if (wentIn && prefs.notes === "skip") skipNotes();
   if (sleep.until && Date.now() >= sleep.until) { pause(); setSleep({ mode: "off" }); }
   if (Date.now() - kept > 5000) keep(false);
   if (document.hidden && Date.now() - noted > 5000) { noted = Date.now(); log("still going"); }
@@ -316,7 +330,7 @@ function announce() {
     if (book.cover) artwork = [{ src: book.cover, sizes: "583x900", type: book.cover.slice(5, book.cover.indexOf(";")) }];
   }
   navigator.mediaSession.metadata = new MediaMetadata({
-    title: chapters()[chapter].title, artist: book.author || book.title, album: book.title, artwork });
+    title: (inNotes() ? "Notes: " : "") + chapters()[chapter].title, artist: book.author || book.title, album: book.title, artwork });
 }
 function bindKeys() {
   if (!("mediaSession" in navigator) || prefs.method === 2) return;
@@ -328,7 +342,7 @@ function bindKeys() {
   on("previoustrack", chap ? () => step(-1) : null);
   on("nexttrack", chap ? () => step(1) : null);
   on("seekbackward", chap ? null : () => skip(-15));
-  on("seekforward", chap ? null : () => skip(30));
+  on("seekforward", chap ? null : () => inNotes() ? skipNotes() : skip(30));   // among the notes, on to the next chapter
 }
 
 // ---------- drawing ----------
@@ -341,6 +355,8 @@ function draw() {
   $("speedNow").textContent = `${prefs.speed}×`;
   $("voiceNow").textContent = edition.voice || "One";
   $("keysNow").textContent = names[prefs.keys];
+  $("notesNow").textContent = !edition.notes?.length ? "None" : prefs.notes === "skip" ? "Skip" : "Read";
+  $("marksNow").textContent = marksOf().length || "None";
   drawPlace();
 }
 let dragging = false;
@@ -355,6 +371,7 @@ function drawPlace() {
   const c = chapters()[chapter], len = Math.max(.1, endOf(chapter) - c.start), at = Math.min(len, Math.max(0, place() - c.start));
   if ($("player").hidden || document.hidden) return;
   $("chapter").textContent = c.title;
+  $("skipNotes").hidden = !inNotes();
   if (!dragging) $("seek").value = at / len * 1000;
   const shown = dragging ? $("seek").value / 1000 * len : at;
   $("seek").setAttribute("aria-valuetext", `${clock(shown)} of ${clock(len)}`);
@@ -370,6 +387,40 @@ function drawPlace() {
 }
 function setSleep(s) { sleep = s; drawPlace(); }
 
+// ---------- bookmarks ----------
+// Kept as "so far into that chapter", so they still fit when the book is recorded again in another voice
+const marks = JSON.parse(localStorage.getItem("marks") || "{}");
+const marksOf = () => marks[book.id] || [];
+const spotOf = m => {
+  if (m.of !== chapters().length) return m.whole * edition.duration;
+  const s = chapters()[m.chapter].start;
+  return s + m.part * (endOf(m.chapter) - s);
+};
+function setMarks(list) {
+  marks[book.id] = list.sort((a, b) => a.whole - b.whole);
+  localStorage.setItem("marks", JSON.stringify(marks));
+  draw();
+}
+let shown = 0;
+function addMark() {
+  const t = place(), i = chapterAt(t), s = chapters()[i].start;
+  if (!marksOf().some(m => Math.abs(spotOf(m) - t) < 5))
+    setMarks([...marksOf(), { chapter: i, of: chapters().length, part: (t - s) / (endOf(i) - s), whole: t / edition.duration }]);
+  $("mark").classList.add("done");
+  $("mark").setAttribute("aria-label", "Bookmark added");
+  clearTimeout(shown);
+  shown = setTimeout(() => { $("mark").classList.remove("done"); $("mark").setAttribute("aria-label", "Add a bookmark here"); }, 2500);
+}
+function showMarks() {
+  sheet("Bookmarks", marksOf().length ? "Tap one to listen from there." : "None in this book yet. The ribbon at the top adds one too.", [
+    { name: "Add a bookmark here", pick: addMark },
+    ...marksOf().map(m => {
+      const t = spotOf(m), i = chapterAt(t), pg = pageAt(edition, t);
+      return { name: [pg && `Page ${pg}`, chapters()[i].title].filter(Boolean).join(" · "), side: clock(t), pick: () => { go(t); play(); },
+        drop: () => { setMarks(marksOf().filter(x => x !== m)); showMarks(); } };
+    })]);
+}
+
 // ---------- sheets ----------
 function sheet(title, text, options) {
   $("sheetTitle").textContent = title;
@@ -380,9 +431,14 @@ function sheet(title, text, options) {
     if (o.side) { const m = document.createElement("small"); m.textContent = o.side; b.append(m); }
     b.setAttribute("aria-pressed", !!o.on);
     b.onclick = () => { o.pick(); $("sheet").close(); draw(); };
-    return b;
+    if (!o.drop) return b;
+    const row = document.createElement("div"), x = document.createElement("button");
+    row.className = "row"; x.className = "drop"; x.textContent = "Remove"; x.setAttribute("aria-label", `Remove ${o.name}`);
+    x.onclick = o.drop;
+    row.append(b, x);
+    return row;
   }));
-  $("sheet").showModal();
+  if (!$("sheet").open) $("sheet").showModal();
   $("options").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" });
 }
 const sheets = {
@@ -395,7 +451,13 @@ const sheets = {
   sleep: () => sheet("Sleep timer", "Pauses the book and keeps your place.", [
     { name: "Off", on: sleep.mode === "off", pick: () => setSleep({ mode: "off" }) },
     { name: "End of this chapter", on: sleep.mode === "chapter", pick: () => setSleep({ mode: "chapter" }) },
-    ...[10, 20, 30, 45, 60].map(m => ({ name: `${m} minutes`, on: sleep.mode === m, pick: () => setSleep({ mode: m, until: Date.now() + m * 60000 }) }))]),
+    ...[10, 15, 20, 30, 45, 60, 90].map(m => ({ name: `${m} minutes`, on: sleep.mode === m, pick: () => setSleep({ mode: m, until: Date.now() + m * 60000 }) }))]),
+  notes: () => sheet("Footnotes", edition.notes?.length ? "They come at the end of each chapter. While they are read, Skip notes goes on to the next chapter."
+    + (prefs.keys === "skip" ? " So does the forward button in the car or on the lock screen." : " So does the next button in the car or on the lock screen.")
+    : "This recording has no footnotes marked.", [
+    { name: "Read them", on: prefs.notes !== "skip", pick: () => { prefs.notes = "read"; savePrefs(); } },
+    { name: "Always skip them", on: prefs.notes === "skip", pick: () => { prefs.notes = "skip"; savePrefs(); if (inNotes()) skipNotes(); } }]),
+  marks: showMarks,
   keys: () => sheet("Car, headphone and lock screen buttons", "What the forward and back buttons do.", [
     { name: "Skip 30 seconds ahead or 15 back", on: prefs.keys === "skip", pick: () => { prefs.keys = "skip"; savePrefs(); bindKeys(); } },
     { name: "Change chapter", on: prefs.keys === "chapter", pick: () => { prefs.keys = "chapter"; savePrefs(); bindKeys(); } }]),
@@ -418,6 +480,8 @@ $("rew").onclick = () => skip(-15);
 $("fwd").onclick = () => skip(30);
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
+$("skipNotes").onclick = skipNotes;
+$("mark").onclick = addMark;
 $("openChapters").onclick = () => sheet("Chapters", book.title, chapters().map((c, i) =>
   ({ name: c.title, side: clock(endOf(i) - c.start), on: i === chapter, pick: () => { go(c.start); play(); } })));
 $("seek").oninput = () => { dragging = true; drawPlace(); };
